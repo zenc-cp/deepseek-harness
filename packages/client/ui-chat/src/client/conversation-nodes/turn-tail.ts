@@ -8,6 +8,7 @@ import { deriveTurnTokenUsage } from '@deepseek-ai/dsh-token-meter/client'
 import type {
   AssistantChatData, FinalAssistantChatData, TurnTailChatData,
 } from '../contract/chat-nodes.ts'
+import { deriveTurnReceipt } from '../contract/turn-receipt.ts'
 import { CHAT_SYNTHETIC_SEQ_OFFSETS, chatNode } from './common.ts'
 
 declare module '../contract/chat-nodes.ts' {
@@ -87,8 +88,9 @@ function tailData(context: ConversationNodeContext<TurnTailState>): TurnTailChat
       latestTranscriptSeq = candidate
     }
   }
+  const durable = context.matches.map(match => match.event).filter(isSessionEvent)
   const tokenUsage = context.start?.event.type === 'turn/start'
-    ? deriveTurnTokenUsage(context.matches.map(match => match.event).filter(isSessionEvent))
+    ? deriveTurnTokenUsage(durable)
     : undefined
   return {
     turn: end.event.data.turn,
@@ -96,6 +98,7 @@ function tailData(context: ConversationNodeContext<TurnTailState>): TurnTailChat
     time: end.event.time,
     closing,
     branchUnavailable: closing === null || latestTranscriptSeq !== closing.finalNode.seq,
+    receipt: deriveTurnReceipt(durable, end.event),
     ...tokenUsage === undefined ? {} : { tokenUsage },
   }
 }

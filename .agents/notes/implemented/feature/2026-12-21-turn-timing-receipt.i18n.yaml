@@ -1,0 +1,37 @@
+# Bilingual-pair consistency record for 2026-12-21-turn-timing-receipt.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/feature/2026-12-21-turn-timing-receipt.md
+/agent-note-turn-timing-and-outcome-receipt:
+  en: 68f4d296d8504860
+  zh: a535273ff6bcfbf0
+/agent-note-turn-timing-and-outcome-receipt/problem:
+  en: 0041fd40b980289d
+  zh: 8b1007abca49dee1
+/agent-note-turn-timing-and-outcome-receipt/decision:
+  en: 0791bc5df63a4f06
+  zh: 303d09cb1fc60bc3
+/agent-note-turn-timing-and-outcome-receipt/decision/wall-clock-is-a-union-not-a-sum:
+  en: 12aa8e22a795edd4
+  zh: 37f44bc8c957bde1
+/agent-note-turn-timing-and-outcome-receipt/decision/outcomes-come-from-structured-evidence-only:
+  en: 7114c2b2c4826b05
+  zh: 8edda3c4d5eb3a91
+/agent-note-turn-timing-and-outcome-receipt/decision/text-timing-requires-deltas:
+  en: 80fe2528a9f636ad
+  zh: f99151d4cf8a9363
+/agent-note-turn-timing-and-outcome-receipt/decision/rendering:
+  en: 4ba6e59ca96fb1be
+  zh: 92f742abb022822a
+/agent-note-turn-timing-and-outcome-receipt/consequences:
+  en: 5d1ce4527827d4f8
+  zh: 79c6fe82497ec76b
+/agent-note-turn-timing-and-outcome-receipt/testing:
+  en: 8c7a2ae95d437bdf
+  zh: 07e2c474482d9a9b
+/agent-note-turn-timing-and-outcome-receipt/alternatives-considered:
+  en: c759dbe9efe620f7
+  zh: 3fd352c185d3eb3e
+/agent-note-turn-timing-and-outcome-receipt/risks:
+  en: 36aa352b4f28e809
+  zh: d31e7c8db1c00682
