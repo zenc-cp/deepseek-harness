@@ -4,6 +4,7 @@ import type {
   ToolCallBlock,
 } from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type { ChatGroupTree } from './group-tree.ts'
+import type { TurnReceipt } from './turn-receipt.ts'
 
 /** Final Chat render unit produced by a Chat business Definition. */
 export interface ChatConversationViewNode extends ConversationViewNode {
@@ -106,6 +107,8 @@ export interface TurnTailChatData {
   readonly branchUnavailable: boolean
   /** Exact per-Turn accounting; absent when the loaded evidence is incomplete. */
   readonly tokenUsage?: TurnTokenUsage
+  /** Timing and outcomes from this closed turn, independent of token accounting. */
+  readonly receipt?: TurnReceipt
 }
 
 /** Turn-level process disclosure projected before the finalized answer. */

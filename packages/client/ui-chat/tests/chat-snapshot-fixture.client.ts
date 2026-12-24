@@ -10,6 +10,7 @@ import type {
 import { SessionSeq } from '@deepseek-ai/dsh-session/types'
 import type { TurnEndReason } from '@deepseek-ai/dsh-session/types'
 import type { TurnTokenUsage } from '../src/client/contract/chat-nodes.ts'
+import type { TurnReceipt } from '../src/client/contract/turn-receipt.ts'
 import {
   sameTurnNavigationItem, turnNavigationItem,
 } from '../src/client/conversation-nodes/turn-navigation.ts'
@@ -312,6 +313,8 @@ export interface ChatFixtureInput {
   readonly turnEndReasons?: ReadonlyMap<number, TurnEndReason>
   /** Per-turn usage buckets; production derives these from session events. */
   readonly turnUsages?: ReadonlyMap<number, TurnTokenUsage> | undefined
+  /** Per-turn timing receipts; production derives these from session events. */
+  readonly turnReceipts?: ReadonlyMap<number, TurnReceipt>
 }
 
 /**
@@ -502,6 +505,7 @@ export function chatSnapshotFixture(input: ChatFixtureInput = {}, previous?: Cha
         && location.turn.turn === turnNumber
     })
     const tokenUsage = input.turnUsages?.get(turnNumber)
+    const receipt = input.turnReceipts?.get(turnNumber)
     const tailData = {
       turn: turnNumber,
       seq: endSeq,
@@ -511,6 +515,7 @@ export function chatSnapshotFixture(input: ChatFixtureInput = {}, previous?: Cha
         || preceding?.kind !== 'assistant-step'
         || (preceding.data as ReturnType<typeof assistantData>).finalNode.seq !== closing.finalNode.seq,
       ...tokenUsage === undefined ? {} : { tokenUsage },
+      ...receipt === undefined ? {} : { receipt },
     }
     dataStore.set('turn-tail', tailData)
     nodes.push({

@@ -57,6 +57,7 @@ import { formatRunDuration as durationParts } from '../src/client/chat/message-c
 import { ChatSnapshotBuilder } from '../src/client/conversation-nodes/chat-snapshot-builder.ts'
 import { ProcessState } from '../src/client/conversation-nodes/process-groups.ts'
 import type { TurnProcessSpec } from '../src/client/contract/turn-process.ts'
+import type { TurnReceipt } from '../src/client/contract/turn-receipt.ts'
 import { chatSnapshotFixture, type ChatFixtureInput } from './chat-snapshot-fixture.client.ts'
 import { installTurnNavigatorObserver } from './turn-navigator-fixture.ts'
 import { renderReasoningSlot } from './reasoning-component-fixture.tsx'
@@ -3752,6 +3753,31 @@ describe('ChatView', () => {
     expect(view.queryByRole('button', { name: /用量/ })).toBeNull()
     act(() => { h.setPerformanceUsage('detailed') })
     expect(view.getByRole('button', { name: /用量/ })).toBeTruthy()
+  })
+
+  it.each([true, false])('toggles turn timing without token usage (closing reply: %s)', (hasReply) => {
+    const receipt: TurnReceipt = {
+      status: 'completed', partial: false, wholeMs: 3_000, steps: 1, retries: 0,
+      firstTokenMs: hasReply ? 500 : null, answerTextMs: hasReply ? 750 : null,
+      modelMs: 2_000, toolMs: 0, otherMs: 1_000,
+      calls: { requested: 0, discovery: 0, returned: 0, denied: 0, notStarted: 0, error: 0, unknown: 0 },
+    }
+    const h = makeHarness({ chat: chatSnapshotFixture({
+      nodes: hasReply ? [user(1, 'hi'), assistant(2, 'done')] : [user(1, 'hi')],
+      turnTimings: new Map([[1, { startTime: 1_000, endTime: 4_000 }]]),
+      turnEnds: new Map([[1, 3]]),
+      turnReceipts: new Map([[1, receipt]]),
+    }) })
+    const view = render(<h.ChatView {...h.props} />)
+    const name = zh['message.turnTiming.title']
+    const footer = view.container.querySelector<HTMLElement>('[data-turn-tail="1"]')!
+    expect(within(footer).getByRole('button', { name })).toBeTruthy()
+    expect(within(footer).queryByRole('button', { name: /用量/ })).toBeNull()
+
+    act(() => { h.setPerformanceUsage('compact') })
+    expect(view.queryByRole('button', { name })).toBeNull()
+    act(() => { h.setPerformanceUsage('detailed') })
+    expect(view.getByRole('button', { name }).closest('[data-turn-tail="1"]')).not.toBeNull()
   })
 
   it('summarizes an interrupted turn as stopped, without elapsed time, and keeps it open', () => {

@@ -57,7 +57,26 @@ function harness(entries: readonly SessionEventLikeEntry[], hasMore = true) {
 }
 
 describe('Turn nodes in partial windows', () => {
-  it('retains Step Locations and the Assistant message through message settlement, replay, and prepend', () => {
+  it('derives timing without token usage and withholds totals until older events are loaded', () => {
+    const closing = [
+      entry({ type: 'assistant/message', seq: SessionSeq(3), time: 3_000, surfaceOp: 'append', data: {
+        turn: 1, step: 1, stream: [], message: createAssistantMessage({
+          source: { provider: 'test', model: 'test' }, content: [{ type: 'text', text: 'Done' }],
+        }),
+      } }),
+      entry({ type: 'step/end', seq: SessionSeq(4), time: 3_020, data: { turn: 1, step: 1 } }),
+      entry({ type: 'turn/end', seq: SessionSeq(5), time: 3_040, data: { turn: 1, reason: { kind: 'completed' } } }),
+    ]
+    const window = harness(closing)
+    const footer = () => window.read().timeline.turns.get(1)?.data.get('turn-tail')
+    expect(footer()?.tokenUsage).toBeUndefined()
+    expect(footer()).toMatchObject({ receipt: { status: 'completed', wholeMs: null, steps: null } })
+    window.assembler.prepend(opening, false)
+    expect(footer()).toMatchObject({ receipt: { status: 'completed', wholeMs: 2040, steps: 1, modelMs: 1000, toolMs: 0, otherMs: 1040, answerTextMs: null } })
+    expect(footer()).toEqual(harness([...opening, ...closing], false).read().timeline.turns.get(1)?.data.get('turn-tail'))
+  })
+
+  it('retains Step Locations and first-token timing through message settlement, replay, and prepend', () => {
     const value = harness(deltas)
     const committed: SessionAssistantSettlementEntry = { type: 'event', event: {
       type: 'assistant/message', seq: SessionSeq(3), time: 3_000, surfaceOp: 'append', data: {
