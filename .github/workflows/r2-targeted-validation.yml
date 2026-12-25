@@ -1,0 +1,39 @@
+name: R2 targeted validation
+
+on:
+  pull_request:
+    branches: [r2-validation-base-e018ed8b99]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: r2-targeted-validation-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    name: typecheck and targeted tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v5.0.0
+      - uses: actions/setup-node@v7.0.0
+        with:
+          node-version: '^24.22.3'
+          cache: pnpm
+          package-manager-cache: false
+      - name: Install immutable dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Typecheck
+        run: pnpm run typecheck
+      - name: Run targeted package tests serially
+        run: >-
+          pnpm exec vitest run
+          --no-file-parallelism
+          --coverage.enabled=false
+          packages/client/ui-chat/tests
+          packages/experimental/im-session-commands/tests
