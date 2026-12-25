@@ -30,6 +30,8 @@ jobs:
         run: pnpm install --frozen-lockfile
       - name: Typecheck
         run: pnpm run typecheck
+      - name: Build host native system addon
+        run: pnpm run build:native-system
       - name: Run targeted package tests serially
         run: >-
           pnpm exec vitest run
