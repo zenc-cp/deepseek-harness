@@ -1,12 +1,13 @@
 import * as NativeToolRegistry from '@deepseek-ai/dsh-tool-registry-native'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
+import { createHash } from 'node:crypto'
 import { describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import AgentRegistry, { type Agent } from '@deepseek-ai/dsh-agent'
 import AgentLoop from '@deepseek-ai/dsh-agent-loop'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import LlmRuntime from '@deepseek-ai/dsh-llm'
-import type { MessageSource } from '@deepseek-ai/dsh-llm'
+import type { MessageSource, StreamChunk } from '@deepseek-ai/dsh-llm'
 import type { ContextFormed } from '@deepseek-ai/dsh-llm'
 import { type SessionId } from '@deepseek-ai/dsh-session'
 import SessionStore from '@deepseek-ai/dsh-session-store'
@@ -15,15 +16,17 @@ import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import ToolRuntime from '@deepseek-ai/dsh-tools'
 import { MockAdapter, textResponse } from './mock-adapter.ts'
 import { brandString } from '@deepseek-ai/dsh-brand'
+import type { GraphState, GraphVisitCaps } from '../src/graph-state.ts'
 
 declare module '@deepseek-ai/dsh-llm' {
   interface MessageSourceMap {
     'p': { kind: 'p' } & ContextFormed
     'test': { kind: 'test' } & ContextFormed
+    'contract-gates': { kind: 'contract-gates'; form: 'notice'; summary: string; rules?: readonly { ruleId: string; revision: string; textFingerprint: string }[] }
   }
 }
 
-async function harness(adapter: MockAdapter): Promise<Context> {
+async function harness(adapter: MockAdapter, maxGraphVisits?: GraphVisitCaps, checkpointGraph?: boolean): Promise<Context> {
   const ctx = new Context()
   await ctx.plugin(LlmRuntime)
   await ctx.plugin(SessionStore)
@@ -33,7 +36,10 @@ async function harness(adapter: MockAdapter): Promise<Context> {
   await ctx.plugin(ToolRuntime)
   await ctx.plugin(NativeToolRegistry)
   await ctx.plugin(AgentRegistry)
-  await ctx.plugin(AgentLoop, {})
+  await ctx.plugin(AgentLoop, {
+    ...maxGraphVisits === undefined ? {} : { maxGraphVisits },
+    ...checkpointGraph === undefined ? {} : { checkpointGraph },
+  })
   ctx.llm.registerAdapter(['mock'], adapter)
   return ctx
 }
@@ -43,6 +49,144 @@ function send(agent: Agent, text: string): void {
 }
 
 describe('Agent', () => {
+  it('records offered and exact host-included evidence for producer notices without inferring model receipt', async () => {
+    const adapter = new MockAdapter([textResponse('ok')])
+    const ctx = await harness(adapter)
+    try {
+      const agent = await ctx.agentLoop.create(brandString<SessionId>('graph-notice-live'), { provider: 'mock', model: 'mock' })
+      const text = '[contract-gate:fixture]\n- synthetic dry-run rule'
+      const hash = createHash('sha256').update(text, 'utf8').digest('hex')
+      const notice = createUserMessage({ content: [{ type: 'text', text }], source: { kind: 'contract-gates', form: 'notice', summary: 'fixture', rules: [
+        { ruleId: 'fixture:dry-run', revision: 'r2', textFingerprint: hash },
+        { ruleId: 'fixture:wrong', revision: 'r1', textFingerprint: 'b'.repeat(64) },
+      ] } })
+      const legacy = createUserMessage({ content: [{ type: 'text', text: 'legacy notice' }], source: { kind: 'contract-gates', form: 'notice', summary: 'legacy' } })
+      ctx.on('agent/pre-step', async (payload, next) => {
+        const decision = await next()
+        if (decision.kind !== 'enter') return decision
+        return { ...decision, messages: [...decision.messages, notice, legacy] }
+      })
+      send(agent, 'run')
+      await agent.whenIdle()
+      const checkpoint = (agent as Agent & { graphCheckpoint?: GraphState }).graphCheckpoint
+      expect(checkpoint?.receipts).toHaveLength(2)
+      expect(checkpoint?.receipts[0]).toMatchObject({ ruleId: 'fixture:dry-run', evidence: { selected: 'unknown', offered: true, hostIncluded: true, cited: 'unknown', effectVerified: 'unknown' } })
+      expect(checkpoint?.receipts[1]).toMatchObject({ ruleId: 'fixture:wrong', evidence: { offered: true, hostIncluded: 'unknown' } })
+      expect(adapter.requests[0]?.messages.some(message => message.id === notice.id)).toBe(true)
+    } finally { await ctx.fiber.dispose() }
+  })
+
+  it('keeps one receipt across model retries after exact host inclusion', async () => {
+    const failed: StreamChunk[] = [{ type: 'finish', reason: { kind: 'error', failure: { message: 'retry', code: 'SERVER' } } }]
+    const adapter = new MockAdapter([failed, textResponse('ok')])
+    const ctx = await harness(adapter)
+    try {
+      const agent = await ctx.agentLoop.create(brandString<SessionId>('graph-notice-retry'), { provider: 'mock', model: 'mock' })
+      const text = 'synthetic retry rule'
+      const hash = createHash('sha256').update(text, 'utf8').digest('hex')
+      const notice = createUserMessage({ content: [{ type: 'text', text }], source: { kind: 'contract-gates', form: 'notice', summary: 'fixture', rules: [
+        { ruleId: 'fixture:retry', revision: 'r1', textFingerprint: hash },
+      ] } })
+      ctx.on('agent/pre-step', async (_payload, next) => {
+        const decision = await next()
+        return decision.kind === 'enter' ? { ...decision, messages: [...decision.messages, notice] } : decision
+      })
+      let failures = 0
+      ctx.on('agent/request-error', (_payload, next) => ++failures === 1 ? Promise.resolve({ kind: 'retry' as const }) : next())
+      send(agent, 'run')
+      await agent.whenIdle()
+      const checkpoint = (agent as Agent & { graphCheckpoint?: GraphState }).graphCheckpoint
+      expect(adapter.requests).toHaveLength(2)
+      expect(checkpoint?.receipts).toHaveLength(1)
+      expect(checkpoint?.receipts[0]).toMatchObject({ ruleId: 'fixture:retry', evidence: { offered: true, hostIncluded: true } })
+    } finally { await ctx.fiber.dispose() }
+  })
+
+  it('records opt-in graph checkpoints after every node without adding model-visible history', async () => {
+    const ctx = await harness(new MockAdapter([textResponse('ok')]), undefined, true)
+    try {
+      const agent = await ctx.agentLoop.create(brandString<SessionId>('graph-durable'), { provider: 'mock', model: 'mock' })
+      send(agent, 'run')
+      await agent.whenIdle()
+      const events = agent.session.snapshotEvents().filter(event => event.type === 'agent/graph-checkpoint')
+      expect(events).toMatchObject([
+        { data: { state: { node: 'turn' } } },
+        { data: { state: { node: 'pre-step' } } },
+        { data: { state: { node: 'model' } } },
+        { data: { state: { node: 'turn-stopping' } } },
+        { data: { state: { node: 'done' } } },
+        { data: { state: { node: 'idle' } } },
+      ])
+      expect(events.every(event => !Object.hasOwn(event, 'surfaceOp'))).toBe(true)
+      expect(events.at(-1)).toMatchObject({ data: { state: (agent as Agent & { graphCheckpoint?: GraphState }).graphCheckpoint } })
+    } finally { await ctx.fiber.dispose() }
+  })
+
+  it('exposes frozen live graph checkpoints at turn-stopping and idle', async () => {
+    const ctx = await harness(new MockAdapter([textResponse('ok')]))
+    try {
+      const agent = await ctx.agentLoop.create(brandString<SessionId>('graph-live'), { provider: 'mock', model: 'mock' })
+      const checkpoint = () => (agent as Agent & { graphCheckpoint?: GraphState }).graphCheckpoint
+      expect(checkpoint()).toMatchObject({ version: 1, turn: 0, step: 0, node: 'idle', receipts: [] })
+      let stopping: GraphState | undefined
+      ctx.on('agent/turn-stopping', ({ agent: subject }) => {
+        if (subject === agent) stopping = checkpoint()
+      })
+      send(agent, 'run')
+      await agent.whenIdle()
+      expect(stopping).toMatchObject({ version: 1, turn: 1, step: 1, node: 'turn-stopping', receipts: [] })
+      expect(checkpoint()).toMatchObject({ version: 1, turn: 1, step: 1, node: 'idle', receipts: [] })
+      expect(Object.isFrozen(checkpoint())).toBe(true)
+    } finally { await ctx.fiber.dispose() }
+  })
+
+  it('records a declared model retry as a new live graph checkpoint', async () => {
+    const failed: StreamChunk[] = [{ type: 'finish', reason: { kind: 'error', failure: { message: 'retry', code: 'SERVER' } } }]
+    const ctx = await harness(new MockAdapter([failed, textResponse('ok')]))
+    try {
+      const agent = await ctx.agentLoop.create(brandString<SessionId>('graph-live-retry'), { provider: 'mock', model: 'mock' })
+      const starts: GraphState[] = []
+      let failures = 0
+      ctx.on('agent/assistant-stream', ({ agent: subject, frame }) => {
+        if (subject === agent && frame.type === 'start') {
+          const checkpoint = (agent as Agent & { graphCheckpoint?: GraphState }).graphCheckpoint
+          if (checkpoint) starts.push(checkpoint)
+        }
+      })
+      ctx.on('agent/request-error', (_payload, next) => {
+        if (++failures === 1) return Promise.resolve({ kind: 'retry' as const })
+        return next()
+      })
+      send(agent, 'run')
+      await agent.whenIdle()
+      expect(starts.map(state => state.node)).toEqual(['model', 'model'])
+      expect(starts[1].revision).toBe(starts[0].revision + 1)
+      expect(starts[0].revision).toBe(3)
+      expect(Object.isFrozen(starts[0])).toBe(true)
+    } finally { await ctx.fiber.dispose() }
+  })
+
+  it('stops before dispatching a model retry beyond its configured visit cap', async () => {
+    const failed: StreamChunk[] = [{ type: 'finish', reason: { kind: 'error', failure: { message: 'retry', code: 'SERVER' } } }]
+    const adapter = new MockAdapter([failed, textResponse('unused')])
+    const ctx = await harness(adapter, { model: 1 })
+    try {
+      const agent = await ctx.agentLoop.create(brandString<SessionId>('graph-live-cap'), { provider: 'mock', model: 'mock' })
+      let recoveries = 0
+      ctx.on('agent/request-error', async () => {
+        recoveries++
+        return { kind: 'retry' as const }
+      })
+      send(agent, 'run')
+      await agent.whenIdle()
+      expect(adapter.requests).toHaveLength(1)
+      expect(recoveries).toBe(1)
+      expect(agent.session.snapshotEvents().at(-1)).toMatchObject({ type: 'turn/end', data: { reason: { kind: 'error', error: { code: 'GRAPH_VISIT_CAP' } } } })
+      const checkpoint = (agent as Agent & { graphCheckpoint?: GraphState }).graphCheckpoint
+      expect(checkpoint?.visits?.model).toBe(1)
+    } finally { await ctx.fiber.dispose() }
+  })
+
   it('idle inject() durably stages context without opening a turn', async () => {
     const adapter = new MockAdapter([textResponse('ok')])
     const ctx = await harness(adapter)

@@ -1,0 +1,34 @@
+{
+  "formatVersion": 2,
+  "roots": [
+    {"key":"event:agent/graph-checkpoint","kind":"event","event":"agent/graph-checkpoint","surface":false,"digest":"9adf6090a02f25cf3d628dd6000654933767263175c605e53f8de40df46b5313"}
+  ],
+  "types": [],
+  "nodes": {
+    "0410d6173cffa405": {"kind":"union","types":["05a2796621b1ee6c","0657d3ca5ac4e7bf"]},
+    "05a2796621b1ee6c": {"kind":"literal","value":"unknown"},
+    "0657d3ca5ac4e7bf": {"kind":"primitive","type":"number"},
+    "2765e9119edf5816": {"kind":"literal","value":"model"},
+    "326d677580cb529e": {"kind":"object","properties":[{"name":"cited","type":"3ea9f5dee2e12d82","optional":false},{"name":"effectVerified","type":"3ea9f5dee2e12d82","optional":false},{"name":"fixtureMutations","type":"0410d6173cffa405","optional":false},{"name":"hostIncluded","type":"3ea9f5dee2e12d82","optional":false},{"name":"offered","type":"3ea9f5dee2e12d82","optional":false},{"name":"selected","type":"3ea9f5dee2e12d82","optional":false}],"indices":[]},
+    "3ea9f5dee2e12d82": {"kind":"union","types":["05a2796621b1ee6c","aa93010d0e521ad7"]},
+    "41ec410c6b523885": {"kind":"object","properties":[{"name":"node","type":"cdce6d7b8eb171d4","optional":false},{"name":"receipts","type":"ff68e929e7cd7ec9","optional":false},{"name":"revision","type":"0657d3ca5ac4e7bf","optional":false},{"name":"step","type":"0657d3ca5ac4e7bf","optional":false},{"name":"turn","type":"0657d3ca5ac4e7bf","optional":false},{"name":"version","type":"f88f1b7b6bb733f6","optional":false},{"name":"visits","type":"8ac3202ec7f190d7","optional":true}],"indices":[]},
+    "4cd48f3e5108bd6e": {"kind":"primitive","type":"string"},
+    "5d1232755d5e7e30": {"kind":"literal","value":"idle"},
+    "6050bcfac5c51c99": {"kind":"literal","value":"pre-step"},
+    "7229b3c011057930": {"kind":"union","types":["0657d3ca5ac4e7bf","4cd48f3e5108bd6e"]},
+    "77b46186b7f8bccb": {"kind":"literal","value":"agent/graph-checkpoint"},
+    "7fbce53969f0cd65": {"kind":"literal","value":"done"},
+    "88d1f8b54e3ae42b": {"kind":"literal","value":"turn-stopping"},
+    "8ac3202ec7f190d7": {"kind":"object","properties":[{"name":"done","type":"0657d3ca5ac4e7bf","optional":true},{"name":"idle","type":"0657d3ca5ac4e7bf","optional":true},{"name":"model","type":"0657d3ca5ac4e7bf","optional":true},{"name":"pre-step","type":"0657d3ca5ac4e7bf","optional":true},{"name":"tools","type":"0657d3ca5ac4e7bf","optional":true},{"name":"turn","type":"0657d3ca5ac4e7bf","optional":true},{"name":"turn-stopping","type":"0657d3ca5ac4e7bf","optional":true}],"indices":[]},
+    "8adf2a3941ddd57c": {"kind":"object","properties":[{"name":"contextGeneration","type":"0657d3ca5ac4e7bf","optional":false},{"name":"evidence","type":"326d677580cb529e","optional":false},{"name":"ruleId","type":"4cd48f3e5108bd6e","optional":false},{"name":"ruleRevision","type":"7229b3c011057930","optional":false},{"name":"scope","type":"4cd48f3e5108bd6e","optional":false},{"name":"textFingerprint","type":"4cd48f3e5108bd6e","optional":false},{"name":"turn","type":"0657d3ca5ac4e7bf","optional":false}],"indices":[]},
+    "9adf6090a02f25cf": {"kind":"object","properties":[{"name":"data","type":"bc528bbbd7c9907b","optional":false},{"name":"ignorable","type":"dacf3d5f3e4ff619","optional":true},{"name":"seq","type":"0657d3ca5ac4e7bf","optional":false},{"name":"time","type":"0657d3ca5ac4e7bf","optional":false},{"name":"type","type":"77b46186b7f8bccb","optional":false}],"indices":[]},
+    "aa93010d0e521ad7": {"kind":"primitive","type":"boolean"},
+    "bc528bbbd7c9907b": {"kind":"object","properties":[{"name":"state","type":"41ec410c6b523885","optional":false}],"indices":[]},
+    "cdce6d7b8eb171d4": {"kind":"union","types":["2765e9119edf5816","5d1232755d5e7e30","6050bcfac5c51c99","7fbce53969f0cd65","88d1f8b54e3ae42b","dee52eabfd27fde0","e704da6218847dab"]},
+    "dacf3d5f3e4ff619": {"kind":"literal","value":true},
+    "dee52eabfd27fde0": {"kind":"literal","value":"turn"},
+    "e704da6218847dab": {"kind":"literal","value":"tools"},
+    "f88f1b7b6bb733f6": {"kind":"literal","value":1},
+    "ff68e929e7cd7ec9": {"kind":"array","element":"8adf2a3941ddd57c"}
+  }
+}

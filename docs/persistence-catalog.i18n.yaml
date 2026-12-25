@@ -24,8 +24,11 @@
   en: 9f1523735e651910
   zh: 0919d944d5b75821
 /session-persistence-event-catalog/events/agent:
-  en: 9188862058c6986b
-  zh: 9188862058c6986b
+  en: 6823ecd583afe111
+  zh: 6823ecd583afe111
+/session-persistence-event-catalog/events/agent/agent-graph-checkpoint-log-only:
+  en: 3bd3789c3bfc1abe
+  zh: e06af6b08b31bd6c
 /session-persistence-event-catalog/events/agent/agent-inbox-spliced-log-only:
   en: a27ee63b724bddd4
   zh: 25dc36d63fab2e4f
@@ -345,8 +348,11 @@
   en: 81e342aa8769e5a9
   zh: 81e342aa8769e5a9
 /session-persistence-event-catalog/resolved-persistence-types/agent-preset-selected:
-  en: b3b528acadd04168
-  zh: b3b528acadd04168
+  en: 96d0311747d2c29a
+  zh: 96d0311747d2c29a
+/session-persistence-event-catalog/resolved-persistence-types/agent-graph-checkpoint:
+  en: 0992ba048bfff16f
+  zh: 0992ba048bfff16f
 /session-persistence-event-catalog/resolved-persistence-types/agent-inbox-spliced:
   en: 8f6d91375141d923
   zh: 8f6d91375141d923
@@ -1131,8 +1137,23 @@
   en: b30d4f7e02ad1fa2
   zh: a3da7cfa4210abc7
 /session-persistence-event-catalog/resolved-persistence-types/goalsnapshotchangemeta:
-  en: 35b751e9590c02cb
-  zh: b844f9e2fa81c3e6
+  en: b962b7eae061865f
+  zh: 3bd56a6c6be8c633
+/session-persistence-event-catalog/resolved-persistence-types/graphreceipt:
+  en: ed06c07ffe6d6b04
+  zh: b0c29c747cdba86b
+/session-persistence-event-catalog/resolved-persistence-types/graphreceiptevidence:
+  en: a705e2f6cacad3ee
+  zh: 032ed010a7ab1cc3
+/session-persistence-event-catalog/resolved-persistence-types/graphreceiptobservation:
+  en: 3bd6926bbd03ecd1
+  zh: 17b1b70e937d0754
+/session-persistence-event-catalog/resolved-persistence-types/graphreceipt~2:
+  en: b145e1ad96f8757e
+  zh: 5c33c32c4d915028
+/session-persistence-event-catalog/resolved-persistence-types/graphstate:
+  en: b61176b29338ff7d
+  zh: 851437a2fa8e6875
 /session-persistence-event-catalog/resolved-persistence-types/headerline:
   en: 7fc9b24012032e19
   zh: c49d4dc55b5d6d17
@@ -2160,8 +2181,11 @@
   en: 262674d04f7fbb5a
   zh: c0d21358b41dab00
 /session-persistence-event-catalog/resolved-persistence-types/type-agent-preset-selected:
-  en: 565fa71d5c489c96
-  zh: c29bad406a8fc68d
+  en: f9b5911f879976fd
+  zh: b42b9a8378bf3989
+/session-persistence-event-catalog/resolved-persistence-types/type-agent-graph-checkpoint:
+  en: e6d8c35588e023d7
+  zh: 35428ceea7977e1e
 /session-persistence-event-catalog/resolved-persistence-types/type-agent-inbox-spliced:
   en: 18926ad2547c58db
   zh: bb800fc56bf07019

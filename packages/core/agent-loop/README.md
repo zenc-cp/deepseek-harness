@@ -29,6 +29,10 @@ Mount `dsh-agent-loop` in any composition that should run agents. It registers t
 
 `maxParallelToolCalls` is a volatile positive-integer Config field with default `10`; `1` selects serial execution. The loop passes its current value to each batch's `execute()` call, taking precedence over the root registry's own limit. Live edits apply to the next batch. The generated [configuration catalog](../../../docs/config-catalog.md#deepseek-aidsh-agent-loop) lists every accepted field.
 
+`maxGraphVisits` optionally limits visits per node within each turn. Set positive integers for only the nodes you need, for example `{ model: 2 }`; omitted nodes remain uncapped, and no caps are enabled by default. A model retry counts as another model visit. Exceeding a cap stops the turn before another dispatch with `GRAPH_VISIT_CAP`; counts reset when a new turn starts.
+
+`checkpointGraph` defaults to `false`. Enable it to append log-only `agent/graph-checkpoint` events after node transitions; these events never enter model history. Resume restores the latest checkpoint after a closed turn when it is `done` or `idle`; interrupted model or tool nodes are not replayed.
+
 The loop ignores the legacy `agents` setting. Omitting it or supplying an empty array or a falsy value (such as `null`, `false`, `0`, or `""`) is silent. Other values produce one warning per plugin load. Use `ctx.agents` to create and resume Agents.
 
 ### Create or resume agents

@@ -117,6 +117,10 @@ Retries retain their assembly and `ToolStep`; later source changes wait for the 
 
 The loop sends immutable requests with live cancellation and reuses freeze evidence for frozen identities; [agent-loop](../packages/core/agent-loop/README.md) owns construction and cancellation causes.
 
+The live loop records diagnostic graph transitions through declared routes; a model retry records a new checkpoint revision even when it stays on the model node. Agent creation validates declared nodes, route targets, reachability from idle, and configured caps before the first turn. `checkpointGraph` optionally writes log-only `agent/graph-checkpoint` events; default behavior is unchanged. Resume restores the latest completed checkpoint, while interrupted model or tool nodes are not replayed. These checkpoints do not change model input.
+
+Producer notices with explicit rule metadata are recorded as offered at pre-step; host inclusion is set only when the exact fingerprint matches the host-assembled request. The loop does not infer provider receipt, citation, or effect verification.
+
 Failed steps [record missing tool results](../packages/core/agent-loop/README.md#understand-the-implementation).
 
 Details: the [sequence diagram](agent-lifecycle.md), the [tool pipeline](tool-execution-pipeline.md) behind [`ctx.tools.execute()`](subsystems/tools.md), and [cancellation and error recovery](subsystems/core.md#the-agent-handle).

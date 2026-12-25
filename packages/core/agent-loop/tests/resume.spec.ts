@@ -25,6 +25,7 @@ import AgentLoop from '@deepseek-ai/dsh-agent-loop'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import { createDetachedSession } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { MockAdapter, textResponse } from './mock-adapter.ts'
+import type { GraphState } from '../src/graph-state.ts'
 
 declare module '@deepseek-ai/dsh-llm' {
   interface MessageSourceMap {
@@ -46,7 +47,7 @@ async function persistentHarness(adapter: MockAdapter): Promise<{ ctx: Context; 
   return { ctx: await mountPersistentHarness(root, adapter), root }
 }
 
-async function mountPersistentHarness(root: string, adapter: MockAdapter, compression?: 'none'): Promise<Context> {
+async function mountPersistentHarness(root: string, adapter: MockAdapter, compression?: 'none', checkpointGraph?: boolean): Promise<Context> {
   const ctx = new Context()
   await ctx.plugin(LlmRuntime)
   await ctx.plugin(SessionStore)
@@ -59,7 +60,7 @@ async function mountPersistentHarness(root: string, adapter: MockAdapter, compre
   // The backend mounts BEFORE the loop so root teardown unwinds the loop
   // first: live agents drain their writers into still-open handles.
   await ctx.plugin(JsonlSessionPersistence, { root, ...compression === undefined ? {} : { compression } })
-  await ctx.plugin(AgentLoop, {})
+  await ctx.plugin(AgentLoop, { ...checkpointGraph === undefined ? {} : { checkpointGraph } })
   ctx.llm.registerAdapter(['mock'], adapter)
   return ctx
 }
@@ -135,6 +136,52 @@ function throwUnknown(value: unknown): never {
 }
 
 describe('the session-persistence Agent Note: AgentLoop factory create/resume', () => {
+  it('restores the last completed opt-in graph checkpoint without replaying a node', async () => {
+    const sessionId = brandString<SessionId>('graph-checkpoint-resume')
+    const { ctx: ctx1, root } = await persistentHarness(new MockAdapter([]))
+    const state: GraphState = {
+      version: 1, revision: 6, turn: 1, step: 1, node: 'idle',
+      receipts: [{ ruleId: 'dry-run', ruleRevision: 'r2', scope: 'synthetic', turn: 1, contextGeneration: 1,
+        textFingerprint: 'a'.repeat(64), evidence: { selected: true, offered: true, hostIncluded: 'unknown', cited: 'unknown', effectVerified: 'unknown', fixtureMutations: 'unknown' } }],
+      visits: { model: 1 },
+    }
+    await seedStoredSession(ctx1, sessionId, [
+      { type: 'turn/start', seq: SessionSeq(0), time: 1, data: { turn: 1 } },
+      { type: 'agent/graph-checkpoint', seq: SessionSeq(1), time: 2, data: { state: { ...state, revision: 3, node: 'model' } } },
+      { type: 'turn/end', seq: SessionSeq(2), time: 3, data: { turn: 1, reason: { kind: 'completed' } } },
+      { type: 'agent/graph-checkpoint', seq: SessionSeq(3), time: 4, data: { state: { ...state, revision: 5, node: 'done' } } },
+      { type: 'agent/graph-checkpoint', seq: SessionSeq(4), time: 5, data: { state } },
+    ])
+    await ctx1.fiber.dispose()
+
+    const ctx2 = await mountPersistentHarness(root, new MockAdapter([]), undefined, true)
+    const handle = await ctx2.agents.resume({ resumeSessionId: sessionId })
+    const checkpoint = (handle.agent as Agent & { graphCheckpoint?: GraphState }).graphCheckpoint
+    expect(checkpoint).toEqual(state)
+    expect(Object.isFrozen(checkpoint?.receipts)).toBe(true)
+    await handle.dispose()
+    await ctx2.fiber.dispose()
+  })
+
+  it('does not restore an interrupted model checkpoint as a replayable node', async () => {
+    const sessionId = brandString<SessionId>('graph-checkpoint-interrupted')
+    const { ctx: ctx1, root } = await persistentHarness(new MockAdapter([]))
+    await seedStoredSession(ctx1, sessionId, [
+      { type: 'turn/start', seq: SessionSeq(0), time: 1, data: { turn: 1 } },
+      { type: 'agent/graph-checkpoint', seq: SessionSeq(1), time: 2, data: { state: { version: 1, revision: 3, turn: 1, step: 1, node: 'model', receipts: [], visits: { model: 1 } } } },
+    ])
+    await ctx1.fiber.dispose()
+
+    const ctx2 = await mountPersistentHarness(root, new MockAdapter([]), undefined, true)
+    const handle = await ctx2.agents.resume({ resumeSessionId: sessionId })
+    const checkpoint = (handle.agent as Agent & { graphCheckpoint?: GraphState }).graphCheckpoint
+    expect(checkpoint).toMatchObject({ version: 1, revision: 0, turn: 1, step: 0, node: 'idle', receipts: [] })
+    expect(checkpoint?.visits).toBeUndefined()
+    expect(handle.agent.session.snapshotEvents().at(-1)).toMatchObject({ type: 'session/end-seed' })
+    await handle.dispose()
+    await ctx2.fiber.dispose()
+  })
+
   it('normalizes a non-Error resume publication failure for rollback and releases the write handle', async () => {
     const sessionId = brandString<SessionId>('unknown-resume-failure-s')
     const root = await persistSession(sessionId)
@@ -537,6 +584,9 @@ describe('the session-persistence Agent Note: AgentLoop factory create/resume', 
     // Lifecycle 2: resume repairs the tail and stores the repair durably.
     const ctx2 = await mountPersistentHarness(root, new MockAdapter([]))
     const handle = await ctx2.agents.resume({ resumeSessionId: sessionId })
+    const checkpoint = (handle.agent as Agent & { graphCheckpoint?: GraphState }).graphCheckpoint
+    expect(checkpoint).toMatchObject({ version: 1, turn: 1, step: 0, node: 'idle', receipts: [] })
+    expect(checkpoint?.visits).toBeUndefined()
     expect(handle.agent.session.snapshotEvents().map(event => event.type))
       .toEqual(['turn/start', 'turn/end', 'session/end-seed'])
     await handle.dispose()

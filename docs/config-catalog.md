@@ -128,6 +128,10 @@ export interface Config {
    * omission defaults to {@link DEFAULT_MAX_PARALLEL_TOOL_CALLS}.
    */
   maxParallelToolCalls: Volatile<number>
+  /** Optional per-node visit limits, reset at each turn; omitted nodes remain uncapped. */
+  maxGraphVisits?: Partial<Record<'idle' | 'turn' | 'pre-step' | 'model' | 'tools' | 'turn-stopping' | 'done', number>>
+  /** Persist diagnostic graph checkpoints after node transitions; disabled by default. */
+  checkpointGraph?: boolean
   /**
    * Ignored at startup. Falsy values and empty arrays are silent. Other values produce one warning per load.
    * @deprecated Create and resume Agents through `ctx.agents`.

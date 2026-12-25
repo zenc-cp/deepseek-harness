@@ -1,0 +1,28 @@
+# Bilingual-pair consistency record for 2026-12-25-agent-graph-checkpoint.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write docs/persistence-changes/2026-12-25-agent-graph-checkpoint.md
+/:
+  en: 3d5a424ae7d7e46b
+  zh: c22a8e4a62d8cc1a
+/2026-12-25-agent-graph-checkpoint:
+  en: 5d7634464855857d
+  zh: b71d4a701c804479
+/2026-12-25-agent-graph-checkpoint/summary:
+  en: 7e3915c273318c42
+  zh: f2b33e487585552c
+/2026-12-25-agent-graph-checkpoint/table-of-contents:
+  en: 6cf314a069ceb451
+  zh: 9adff678e9ecab3b
+/2026-12-25-agent-graph-checkpoint/declaration:
+  en: 6907136f28e48c90
+  zh: 02f8298485f3d8e7
+/2026-12-25-agent-graph-checkpoint/compatibility:
+  en: a0b87c0653bed424
+  zh: f2fdc6314ebd84f8
+/2026-12-25-agent-graph-checkpoint/verification:
+  en: 7193a225a0796aed
+  zh: c68eaffe8b5b7328
+/2026-12-25-agent-graph-checkpoint/dev-note:
+  en: b75c8458928b72b9
+  zh: 003ba4e17b4b5269

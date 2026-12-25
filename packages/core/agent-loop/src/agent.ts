@@ -18,7 +18,7 @@ import type {
   RequestErrorAction,
 } from '@deepseek-ai/dsh-agent'
 import { AgentModel, agentEvents, assembleContextFor } from '@deepseek-ai/dsh-agent'
-import type { GenerateOptions, LlmCallConfig, Message, PreparedLlmCall } from '@deepseek-ai/dsh-llm'
+import type { GenerateOptions, LlmCallConfig, LlmFailure, Message, PreparedLlmCall } from '@deepseek-ai/dsh-llm'
 import {
   LlmError,
   createAssistantMessage,
@@ -27,6 +27,7 @@ import {
   markAgentLoopRequest,
 } from '@deepseek-ai/dsh-llm'
 import { assertNever, deepFreeze } from '@deepseek-ai/dsh-util-values'
+import { createHash } from 'node:crypto'
 import type { Scope } from '@deepseek-ai/dsh-scope'
 import { createScope } from '@deepseek-ai/dsh-scope'
 import type { EpochHeader, RequestContext, Session, SessionId, SessionSeq, TurnEndReason, UserMessage } from '@deepseek-ai/dsh-session'
@@ -40,6 +41,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import { ReactLoopInbox, type InboxProjectionState } from './inbox.ts'
 import { RuntimeContextProjection } from './runtime-context.ts'
 import { AssistantStreamAttempt } from './assistant-stream.ts'
+import { advanceGraphState, createGraphState, GraphVisitCapError, restoreGraphState, type GraphReceiptNotice, type GraphRoute, type GraphState, type GraphVisitCaps } from './graph-state.ts'
 
 /** Projected facts consumed by this driver; registration stays with the factory. */
 interface LoopProjections {
@@ -72,6 +74,32 @@ type PreparedStep =
     /** Entries the step declared; its tool batch and program calls execute only these. */
     toolStep: ToolStep
   }
+
+/** Read only explicit producer metadata; legacy and malformed notices remain receipt-ineligible. */
+function receiptNoticeSource(message: UserMessage): GraphReceiptNotice['source'] | undefined {
+  const source: unknown = message.source
+  if (typeof source !== 'object' || source === null || Reflect.get(source, 'kind') !== 'contract-gates') return
+  const rules: unknown = Reflect.get(source, 'rules')
+  if (!Array.isArray(rules) || rules.length === 0) return
+  if (rules.some((rule: unknown) => !validReceiptRule(rule))) return
+  return source as GraphReceiptNotice['source']
+}
+
+function validReceiptRule(rule: unknown): boolean {
+  if (typeof rule !== 'object' || rule === null) return false
+  const id: unknown = Reflect.get(rule, 'ruleId')
+  const revision: unknown = Reflect.get(rule, 'revision')
+  const fingerprint: unknown = Reflect.get(rule, 'textFingerprint')
+  return typeof id === 'string' && id.trim() !== ''
+    && (typeof revision === 'string' && revision.trim() !== '' || typeof revision === 'number' && Number.isSafeInteger(revision) && revision >= 0)
+    && typeof fingerprint === 'string' && /^[a-f0-9]{64}$/.test(fingerprint)
+}
+
+/** Hash exact model-facing text and each line without retaining either in graph state. */
+function receiptFingerprints(message: Message): ReadonlySet<string> {
+  const text = message.content.flatMap(block => block.type === 'text' ? [block.text] : []).join('\n')
+  return new Set([text, ...text.split(/\r?\n/u)].map(value => createHash('sha256').update(value, 'utf8').digest('hex')))
+}
 
 /** Remove adapter-derived values before plugins propose the next request config. */
 function requestProposal(header: EpochHeader): LlmCallConfig {
@@ -112,6 +140,10 @@ export class ReactLoopAgent implements Agent {
   readonly model: AgentModel
   readonly inbox: ReactLoopInbox
   private phase: Phase
+  private graph: GraphState
+  private readonly visitCaps: GraphVisitCaps | undefined
+  private readonly checkpointGraph: boolean
+  private readonly receiptGenerations = new Map<UserMessage['id'], number>()
   private activityDone: Promise<void> = Promise.resolve()
 
   /** The agent-scoped registration boundary; the lifecycle owner unwinds it after the driver exits. */
@@ -140,6 +172,7 @@ export class ReactLoopAgent implements Agent {
     projections: LoopProjections,
     lastTurn: number,
     private readonly lifetimeSignal: AbortSignal,
+    restoredGraph?: GraphState,
   ) {
     this.requestSurfaceGeneration = session.surface.contentGeneration
     this.dispatch = agentEvents(loopCtx, this)
@@ -148,11 +181,92 @@ export class ReactLoopAgent implements Agent {
     this.model = new AgentModel(projections.modelSelection, session, options)
     this.inbox = new ReactLoopInbox(projections.inbox, session, this.dispatch)
     this.phase = { kind: 'idle', lastTurn }
+    const visitCaps = loopCtx.agentLoop.config.maxGraphVisits
+    this.visitCaps = visitCaps === undefined ? undefined : Object.freeze({ ...visitCaps })
+    this.checkpointGraph = loopCtx.agentLoop.config.checkpointGraph === true
+    const initial = createGraphState(this.visitCaps)
+    this.graph = restoredGraph ?? (lastTurn === 0 ? initial : restoreGraphState({ ...initial, turn: lastTurn }))
     this.runtimeContext = new RuntimeContextProjection(this.ctx, session)
   }
 
   get status(): AgentStatus {
     return this.phase.kind === 'idle' || this.phase.kind === 'maintenance' ? 'idle' : 'running'
+  }
+
+  /** Frozen live graph checkpoint; diagnostics only, not a model-visible surface. */
+  get graphCheckpoint(): GraphState { return this.graph }
+
+  private graphCaps(): GraphVisitCaps | undefined { return this.visitCaps }
+
+  private commitGraph(next: GraphState): void {
+    const previous = this.graph
+    this.graph = next
+    if (!this.checkpointGraph) return
+    try {
+      this.session.append('agent/graph-checkpoint', { state: next })
+    } catch (error: unknown) {
+      this.graph = previous
+      throw error
+    }
+  }
+
+  private graphNode(node: GraphState['node']): void {
+    if (this.graph.node !== node) this.commitGraph(advanceGraphState(this.graph, { node }, this.graphCaps()))
+  }
+
+  private graphRoute(route: GraphRoute): void {
+    this.commitGraph(advanceGraphState(this.graph, { route }, this.graphCaps()))
+  }
+
+  private recordOfferedNotices(messages: readonly UserMessage[], turn: number): void {
+    const contextGeneration = this.session.surface.contentGeneration
+    for (const message of messages) {
+      const source = receiptNoticeSource(message)
+      if (source === undefined || this.receiptGenerations.get(message.id) === contextGeneration) continue
+      this.commitGraph(advanceGraphState(this.graph, {
+        notice: { source, scope: this.id, turn, contextGeneration, evidence: { offered: true } },
+      }, this.graphCaps()))
+      this.receiptGenerations.set(message.id, contextGeneration)
+    }
+  }
+
+  private recordHostIncluded(messages: readonly Message[], turn: number): void {
+    for (const message of messages) {
+      if (message.role !== 'user') continue
+      const contextGeneration = this.receiptGenerations.get(message.id)
+      const source = receiptNoticeSource(message)
+      if (contextGeneration === undefined || source === undefined) continue
+      const fingerprints = receiptFingerprints(message)
+      const rules = source.rules?.filter(rule => fingerprints.has(rule.textFingerprint) && !this.graph.receipts.some(receipt =>
+        receipt.ruleId === rule.ruleId && receipt.ruleRevision === rule.revision && receipt.scope === this.id
+        && receipt.turn === turn && receipt.contextGeneration === contextGeneration && receipt.textFingerprint === rule.textFingerprint
+        && receipt.evidence.hostIncluded === true))
+      if (rules === undefined || rules.length === 0) continue
+      this.commitGraph(advanceGraphState(this.graph, {
+        notice: { source: { ...source, rules }, scope: this.id, turn, contextGeneration, evidence: { hostIncluded: true } },
+      }, this.graphCaps()))
+    }
+  }
+
+  private nextStepRoute(): GraphRoute | undefined {
+    switch (this.graph.node) {
+      case 'turn': return 'prepare-step'
+      case 'model': return 'continue-model'
+      case 'tools': return 'continue-step'
+      case 'turn-stopping': return 'continue-turn'
+      default: return undefined
+    }
+  }
+
+  private closeGraphTurn(): void {
+    switch (this.graph.node) {
+      case 'turn': this.graphRoute('end-empty-turn'); return
+      case 'pre-step': this.graphRoute('fail-step'); return
+      case 'model': this.graphRoute('fail-model'); return
+      case 'tools': this.graphRoute('fail-tools'); return
+      case 'turn-stopping': this.graphRoute('finish-turn'); return
+      default: this.graphNode('done')
+    }
   }
 
   /** Commit a phase and publish its externally visible status transition. */
@@ -278,6 +392,8 @@ export class ReactLoopAgent implements Agent {
       if (this.phase.kind === 'running') {
         const { turn, wakeRequested } = this.phase
         this.setPhase({ kind: 'idle', lastTurn: turn })
+        if (this.graph.node === 'done') this.graphRoute('idle')
+        else this.graphNode('idle')
         if (wakeRequested && this.inbox.hasPending) this.wakeDriver()
       }
     }
@@ -308,6 +424,7 @@ export class ReactLoopAgent implements Agent {
     )
     signal.throwIfAborted()
     if (decision.kind === 'reject') return decision
+    this.recordOfferedNotices(decision.messages, position.turn)
     return { ...decision, assembly, selection, toolStep }
   }
 
@@ -319,19 +436,32 @@ export class ReactLoopAgent implements Agent {
     const phase = this.phase
     const { signal } = phase.abort
     signal.throwIfAborted()
-    const turn = phase.turn + 1
+    const turn = this.graph.turn + 1
+    this.receiptGenerations.clear()
+    let turnRoute: GraphRoute | undefined
+    if (this.graph.node === 'idle') turnRoute = 'start-turn'
+    else if (this.graph.node === 'done') turnRoute = 'next-turn'
+    const nextGraph = turnRoute === undefined
+      ? advanceGraphState(this.graph, { turn, node: 'turn' }, this.graphCaps())
+      : advanceGraphState(this.graph, { turn, route: turnRoute }, this.graphCaps())
     try {
       this.session.append('turn/start', { turn })
     } catch (error: unknown) {
       this.throwError(error)
     }
+    this.commitGraph(nextGraph)
     phase.turn = turn
     let turnEnds: TurnEndReason | null = null
     let target: InboxTarget = 'next-turn'
     try {
       while (true) {
         signal.throwIfAborted()
-        const step = phase.step + 1
+        const step = this.graph.step + 1
+        const stepRoute = this.nextStepRoute()
+        const graphBeforePreStep = this.graph
+        let nextStepGraph = stepRoute === undefined
+          ? advanceGraphState(this.graph, { step, node: 'pre-step' }, this.graphCaps())
+          : advanceGraphState(this.graph, { step, route: stepRoute }, this.graphCaps())
         const decision = await this.preStep(target, { turn, step })
         if (decision.kind === 'reject') {
           turnEnds = { kind: 'blocked' }
@@ -346,6 +476,12 @@ export class ReactLoopAgent implements Agent {
         }
         signal.throwIfAborted()
         this.session.append('step/start', { turn, step })
+        if (this.graph !== graphBeforePreStep) {
+          nextStepGraph = stepRoute === undefined
+            ? advanceGraphState(this.graph, { step, node: 'pre-step' }, this.graphCaps())
+            : advanceGraphState(this.graph, { step, route: stepRoute }, this.graphCaps())
+        }
+        this.commitGraph(nextStepGraph)
         phase.step = step
         const toolRecovery = new ToolCallRecovery()
         const stopRecovery = this.ctx.on('session/event', (session, event) => {
@@ -376,6 +512,9 @@ export class ReactLoopAgent implements Agent {
         }
         signal.throwIfAborted()
         if (turnEnds && this.inbox.nextStep.length === 0) {
+          if (this.graph.node === 'model') this.graphRoute('finish-model')
+          else if (this.graph.node === 'tools') this.graphRoute('finish-tools')
+          else this.graphNode('turn-stopping')
           await this.dispatch.serial('agent/turn-stopping', { turn, signal })
           signal.throwIfAborted()
         }
@@ -387,13 +526,12 @@ export class ReactLoopAgent implements Agent {
       const cause = abortedCancelCause(signal)
       // Every failure is structured: an `LlmError` keeps its facts, and
       // anything else flattens to `errorChain` text under the `UNKNOWN` code.
+      let failure: LlmFailure
+      if (error instanceof GraphVisitCapError) failure = { message: error.message, code: 'GRAPH_VISIT_CAP' }
+      else if (error instanceof LlmError) failure = error.failure
+      else failure = { message: errorChain(error), code: 'UNKNOWN' }
       turnEnds = cause === undefined
-        ? {
-          kind: 'error',
-          error: error instanceof LlmError
-            ? error.failure
-            : { message: errorChain(error), code: 'UNKNOWN' },
-        }
+        ? { kind: 'error', error: failure }
         : { kind: 'aborted', reason: cause }
       // Before `turn/end` settles the claim, the inbox returns it unless the queue was cleared.
       try {
@@ -408,6 +546,7 @@ export class ReactLoopAgent implements Agent {
       try {
         // oxlint-disable-next-line typescript/no-non-null-assertion -- every exit assigns a turn ending
         this.session.append('turn/end', { turn, reason: turnEnds! })
+        this.closeGraphTurn()
       } catch (error: unknown) {
         this.throwError(error)
       }
@@ -429,6 +568,8 @@ export class ReactLoopAgent implements Agent {
     const { assembly } = decision
     let firstAttempt = true
     while (true) {
+      signal.throwIfAborted()
+      if (!firstAttempt && this.graph.node === 'model') this.graphRoute('retry-model')
       const { config, preparedCall } = await this.prepareRequest(turn, step, decision.selection, signal)
       const currentContext = this.loopCtx.systemPrompt.refreshContext(assembly, {
         ...assembleContextFor(this, signal), modelSelection: decision.selection,
@@ -469,6 +610,8 @@ export class ReactLoopAgent implements Agent {
       )
       let started = false
       try {
+        if (this.graph.node === 'pre-step') this.graphRoute('enter-step')
+        else if (this.graph.node !== 'model') this.graphNode('model')
         const stream = preparedCall?.stream(request) ?? this.loopCtx.llm.stream(request)
         signal.throwIfAborted()
         live.start()
@@ -571,6 +714,8 @@ export class ReactLoopAgent implements Agent {
         try {
           const result = await this.loopCtx.tools.execute({
             calls: toolCalls, signal, agent: this, log: { turn, step },
+          if (this.graph.node === 'model') this.graphRoute('dispatch-tools')
+          else this.graphNode('tools')
             maxParallelToolCalls, toolStep: decision.toolStep,
           })
           for (const context of result.additionalContexts) {
@@ -716,6 +861,7 @@ export class ReactLoopAgent implements Agent {
     Object.freeze(boundaryMessages)
     const request = markAgentLoopRequest(Object.freeze({
       ...header.config,
+    this.recordHostIncluded(boundaryMessages, position.turn)
       messages: boundaryMessages,
       toolHistory: session.toolHistory(),
       ...header.tools !== undefined ? { tools: header.tools } : {},

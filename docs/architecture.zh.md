@@ -117,6 +117,10 @@ turn/end
 
 循环发送不可变请求，同时保持取消有效，仅对完全冻结的对象复用冻结证据；[agent-loop](../packages/core/agent-loop/README.zh.md) 负责请求构建与取消原因。
 
+实时循环通过已声明的路由记录诊断图转换；模型重试即使仍处于模型节点，也会记录新的检查点修订。创建 Agent 时，会在首个轮次前校验已声明节点、路由目标、从 idle 出发的可达性和配置的上限。`checkpointGraph` 可选择写入仅日志的 `agent/graph-checkpoint` 事件；默认行为不变。恢复会读取最新已完成检查点，不会重放中断的模型或工具节点。检查点不会更改模型输入。
+
+带有显式规则元数据的生产方通知会在 pre-step 记录为已提供；只有精确指纹匹配宿主组装请求时，才标记宿主已包含。循环不会推断提供方收到、模型引用或效果验证。
+
 失败步骤会[记录缺失的工具结果](../packages/core/agent-loop/README.zh.md#understand-the-implementation)。
 
 详情见[时序图](agent-lifecycle.zh.md)、[工具流水线](tool-execution-pipeline.zh.md)（位于 [`ctx.tools.execute()`](subsystems/tools.zh.md) 背后）和[取消与错误恢复](subsystems/core.zh.md#the-agent-handle)。

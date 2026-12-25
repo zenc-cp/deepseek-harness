@@ -28,6 +28,7 @@ import type {} from '@deepseek-ai/dsh-system-prompt'
 import type {} from '@deepseek-ai/dsh-tools'
 import type { ProjectionHandle } from '@deepseek-ai/dsh-session-projection'
 import { ReactLoopAgent } from './agent.ts'
+import { restoreGraphState, type GraphState } from './graph-state.ts'
 import { inboxProjectionDefinition, type InboxProjectionState } from './inbox.ts'
 import { DEFAULT_MAX_PARALLEL_TOOL_CALLS } from './constants.ts'
 import type {} from './runtime-context.ts'
@@ -156,7 +157,29 @@ declare module '@deepseek-ai/cordis' {
   }
 }
 
+declare module '@deepseek-ai/dsh-session/types' {
+  interface SessionEventMap {
+    /** Opt-in, log-only graph checkpoint after a live node transition; it never enters model history. */
+    'agent/graph-checkpoint': { state: GraphState }
+  }
+}
+
 export { DEFAULT_MAX_PARALLEL_TOOL_CALLS }
+
+/** Restore only a completed checkpoint after the latest closed turn; never replay an interrupted node. */
+async function completedGraphCheckpoint(session: Session, lastTurn: number): Promise<GraphState | undefined> {
+  const events = await session.readEvents()
+  const turnEnd = events.findLast(event => event.type === 'turn/end' && event.data.turn === lastTurn)
+  if (turnEnd === undefined) return
+  for (let index = events.length - 1; index >= 0; index--) {
+    const event = events[index]
+    if (event === undefined) continue
+    if (event.seq <= turnEnd.seq) break
+    if (event.type !== 'agent/graph-checkpoint') continue
+    const state = restoreGraphState(event.data.state)
+    if (state.turn === lastTurn && (state.node === 'idle' || state.node === 'done')) return state
+  }
+}
 
 /** Agent-loop plugin configuration. */
 export interface Config {
@@ -165,6 +188,10 @@ export interface Config {
    * omission defaults to {@link DEFAULT_MAX_PARALLEL_TOOL_CALLS}.
    */
   maxParallelToolCalls: Volatile<number>
+  /** Optional per-node visit limits, reset at each turn; omitted nodes remain uncapped. */
+  maxGraphVisits?: Partial<Record<'idle' | 'turn' | 'pre-step' | 'model' | 'tools' | 'turn-stopping' | 'done', number>>
+  /** Persist diagnostic graph checkpoints after node transitions; disabled by default. */
+  checkpointGraph?: boolean
   /**
    * Ignored at startup. Falsy values and empty arrays are silent. Other values produce one warning per load.
    * @deprecated Create and resume Agents through `ctx.agents`.
@@ -174,6 +201,16 @@ export interface Config {
 
 const profileConfig = z.object({
   maxParallelToolCalls: z.number().step(1).min(1).default(DEFAULT_MAX_PARALLEL_TOOL_CALLS).volatile(),
+  maxGraphVisits: z.object({
+    idle: z.number().step(1).min(1),
+    turn: z.number().step(1).min(1),
+    'pre-step': z.number().step(1).min(1),
+    model: z.number().step(1).min(1),
+    tools: z.number().step(1).min(1),
+    'turn-stopping': z.number().step(1).min(1),
+    done: z.number().step(1).min(1),
+  }).description('Optional per-node visit limits; counts reset for each turn.'),
+  checkpointGraph: z.boolean().default(false).description('Persist opt-in graph checkpoints after node transitions.'),
   agents: z.any<unknown>().description('Deprecated and ignored. Create and resume Agents through ctx.agents.'),
 })
 
@@ -181,8 +218,8 @@ const profileConfig = z.object({
 export class AgentLoop extends Service {
   static inject = ['agents', 'sessions', 'llm', 'tools', 'systemPrompt', 'sessionProjections', 'sessionData']
 
-  /** Runtime schema for the parallel-call budget and the deprecated startup configuration. */
-  static Config: z<{ maxParallelToolCalls?: number; agents?: unknown }, Config> = profileConfig
+  /** Runtime schema for scheduler budgets and the deprecated startup configuration. */
+  static Config = profileConfig
 
   /** Validated configuration owned by the agent-loop service. */
   readonly config: Config
@@ -199,13 +236,18 @@ export class AgentLoop extends Service {
   private inboxProjectionHandle!: ProjectionHandle<InboxProjectionState>
 
   constructor(ctx: Context, config: Config)
-  constructor(ctx: Context, { agents, maxParallelToolCalls }: ReturnType<typeof profileConfig>) {
+  constructor(ctx: Context, { agents, maxParallelToolCalls, maxGraphVisits, checkpointGraph }: ReturnType<typeof profileConfig>) {
     super(ctx, 'agentLoop')
 
     if (agents && (!Array.isArray(agents) || agents.length > 0)) {
       ctx.logger.warn('agent-loop.agents is deprecated and ignored. Create and resume Agents through ctx.agents.')
     }
-    this.config = { maxParallelToolCalls }
+    const caps: unknown = maxGraphVisits
+    this.config = {
+      maxParallelToolCalls,
+      ...typeof caps === 'object' && caps !== null && Object.keys(caps).length > 0 ? { maxGraphVisits } : {},
+      ...checkpointGraph ? { checkpointGraph } : {},
+    }
     this.ownership = new FactoryOwnership(ctx.fiber)
     this.runtime = { ctx }
   }
@@ -335,6 +377,9 @@ export class AgentLoop extends Service {
           : new Error(`agent "${id}" creation aborted`, { cause: callerSignal.reason })
       }
       const lastTurn = loopCtx.agents.turnBoundaryOf(session).lastTurn
+      const restoredGraph = this.config.checkpointGraph === true && lastTurn > 0
+        ? await completedGraphCheckpoint(session, lastTurn)
+        : undefined
       const projections = {
         modelSelection: this.modelProjectionHandle.readerFor(session),
         inbox: this.inboxProjectionHandle.readerFor(session),
@@ -343,7 +388,7 @@ export class AgentLoop extends Service {
         const created = machine = new ReactLoopAgent(
           loopCtx, id, agentOptions, session,
           projections,
-          lastTurn, abort.signal,
+          lastTurn, abort.signal, restoredGraph,
         )
         machineReady.resolve()
         // Adopt the scope on its original fiber so it cannot unload before teardown.
